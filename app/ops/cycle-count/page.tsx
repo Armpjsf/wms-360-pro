@@ -26,6 +26,11 @@ import { toast } from 'react-hot-toast';
 import { triggerHaptic } from '@/lib/voiceAssistant';
 import CycleCountPrintSheet, { type CycleCountPrintMode } from '@/components/cycle-count/CycleCountPrintSheet';
 
+// สินค้าที่เลิกใช้แล้วไม่ต้องนับ — ใช้เกณฑ์เดียวกับหน้า Inventory / Dashboard
+const INACTIVE_STATUSES = ['inactive', 'discontinued', 'ยกเลิก', 'เลิกผลิต'];
+const isInactiveProduct = (status: unknown) =>
+  INACTIVE_STATUSES.includes(String(status ?? '').toLowerCase().trim());
+
 interface CountItem {
   sku: string;
   location: string;
@@ -70,11 +75,15 @@ export default function CycleCountPage() {
   useEffect(() => {
     async function loadProducts() {
       try {
-        const res = await fetch(getApiUrl('/api/products'));
-        const data = await res.json();
+        // ต้องส่ง branchId ไม่งั้น API จะคืนสินค้าของ HQ แทนสาขาที่เปิดอยู่
+        const branchId = new URLSearchParams(window.location.search).get('branchId') || 'hq';
+        const res = await fetch(getApiUrl(`/api/products?branchId=${encodeURIComponent(branchId)}`));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const raw = await res.json();
+        const data = (Array.isArray(raw) ? raw : []).filter((p: any) => !isInactiveProduct(p.status));
         setProducts(data);
 
-        // Initialize count items
+        // Initialize count items (เฉพาะสินค้า active)
         const items: CountItem[] = data.map((p: any) => ({
           sku: p.name,
           location: p.location || '-',
