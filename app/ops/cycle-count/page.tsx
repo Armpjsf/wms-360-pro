@@ -151,31 +151,41 @@ export default function CycleCountPage() {
     variances: countItems.filter(i => i.status === 'variance').length,
   };
 
+  // กันกดบันทึกซ้ำด้วยข้อมูลชุดเดิม (จะได้แถวซ้ำใน CycleCount_Log)
+  const [lastSavedKey, setLastSavedKey] = useState('');
+
   // Save cycle count results
   const handleSave = async () => {
+    const countedItems = countItems.filter(i => i.actualQty !== '');
+    if (countedItems.length === 0) return;
+    const branchId = new URLSearchParams(window.location.search).get('branchId') || 'hq';
+    const items = countedItems.map(i => ({
+      product_name: i.sku,
+      location: i.location,
+      system_qty: i.systemQty,
+      actual_qty: parseInt(i.actualQty, 10),
+    }));
+    const saveKey = JSON.stringify({ branchId, countDate, countNote, items });
+    if (saveKey === lastSavedKey && !window.confirm('ผลนับชุดนี้บันทึกไปแล้ว ต้องการบันทึกซ้ำอีกครั้งใช่ไหม?')) {
+      return;
+    }
+
     setSaving(true);
     try {
-      const countedItems = countItems.filter(i => i.actualQty !== '');
-
       const res = await fetch(getApiUrl('/api/cycle-count'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          date: countDate,
-          note: countNote,
-          items: countedItems.map(i => ({
-            sku: i.sku,
-            systemQty: i.systemQty,
-            actualQty: parseInt(i.actualQty),
-            variance: i.variance,
-          })),
-        }),
+        body: JSON.stringify({ date: countDate, note: countNote, branchId, items }),
       });
 
-      if (!res.ok) throw new Error('Failed to save');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || `HTTP ${res.status}`);
 
+      setLastSavedKey(saveKey);
       triggerHaptic('success');
-      toast.success(`บันทึก Cycle Count ${summary.counted} รายการเรียบร้อย!`);
+      const saved = result.saved ?? countedItems.length;
+      const diff = result.discrepancies ?? 0;
+      toast.success(`บันทึก Cycle Count ${saved} รายการเรียบร้อย${!isBlindCount && diff > 0 ? ` (มีผลต่าง ${diff} รายการ)` : ''}`);
     } catch (e: any) {
       toast.error('Error: ' + e.message);
     } finally {

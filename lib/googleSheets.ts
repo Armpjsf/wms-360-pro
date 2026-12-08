@@ -2486,6 +2486,25 @@ export async function addCycleCountEntry(data: CycleCountRecord) {
   return true;
 }
 
+// บันทึกผลนับหลายรายการในครั้งเดียว (1 API call) — กัน Sheets write quota เวลานับทั้งคลัง
+export async function addCycleCountEntries(records: CycleCountRecord[]) {
+  if (records.length === 0) return true;
+  const rows = records.map((d) => [
+    d.product_name,
+    d.location,
+    d.due_date,
+    d.count_date,
+    d.inspector,
+    d.notes,
+    d.system_qty,
+    d.actual_qty,
+    d.variance,
+    d.status,
+  ]);
+  await appendSheetData(PRODUCT_SPREADSHEET_ID, "'CycleCount_Log'!A:J", rows, "INSERT_ROWS");
+  return true;
+}
+
 export async function getActiveItemsToday(): Promise<string[]> {
   // 1. Get Today's Date in YYYY-MM-DD
   const today = new Date();
