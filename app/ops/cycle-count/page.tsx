@@ -14,6 +14,8 @@ import {
   Barcode,
   Sparkles,
   MapPin,
+  Printer,
+  FileText,
 } from 'lucide-react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -22,6 +24,7 @@ import { getApiUrl } from '@/lib/config';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { toast } from 'react-hot-toast';
 import { triggerHaptic } from '@/lib/voiceAssistant';
+import CycleCountPrintSheet, { type CycleCountPrintMode } from '@/components/cycle-count/CycleCountPrintSheet';
 
 interface CountItem {
   sku: string;
@@ -49,6 +52,19 @@ export default function CycleCountPage() {
   // Fast Barcode Scan in Count
   const [barcodeInput, setBarcodeInput] = useState('');
   const barcodeRef = useRef<HTMLInputElement>(null);
+
+  // Print: เลือกชนิดเอกสาร แล้วสั่ง window.print() หลัง render เอกสารเสร็จ
+  const [printMode, setPrintMode] = useState<CycleCountPrintMode>('sheet');
+  const [printRequest, setPrintRequest] = useState(0);
+  useEffect(() => {
+    if (!printRequest) return;
+    const id = window.setTimeout(() => window.print(), 50);
+    return () => window.clearTimeout(id);
+  }, [printRequest]);
+  const handlePrint = (mode: CycleCountPrintMode) => {
+    setPrintMode(mode);
+    setPrintRequest(n => n + 1);
+  };
 
   // Load products with current stock
   useEffect(() => {
@@ -204,8 +220,29 @@ export default function CycleCountPage() {
               </div>
             </div>
 
-            {/* Blind Count Switch */}
-            <div className="flex items-center gap-2">
+            {/* Print + Blind Count Switch */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => handlePrint('sheet')}
+                disabled={countItems.length === 0}
+                className="px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 bg-teal-600 hover:bg-teal-700 text-white shadow-md transition-all disabled:opacity-50"
+              >
+                <Printer className="w-4 h-4" />
+                พิมพ์ใบนับ
+              </button>
+              {!isBlindCount && (
+                <button
+                  type="button"
+                  onClick={() => handlePrint('result')}
+                  disabled={summary.counted === 0}
+                  title={summary.counted === 0 ? 'กรอกยอดนับก่อนพิมพ์ผล' : undefined}
+                  className="px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all disabled:opacity-50"
+                >
+                  <FileText className="w-4 h-4" />
+                  พิมพ์ผลนับ
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -452,6 +489,14 @@ export default function CycleCountPage() {
           </div>
         </motion.div>
       </div>
+
+      <CycleCountPrintSheet
+        mode={printMode}
+        items={countItems}
+        countDate={countDate}
+        countNote={countNote}
+        blind={isBlindCount}
+      />
     </div>
   );
 }
