@@ -9,6 +9,7 @@ const WaterfallChart = ({ data }: { data: any[] }) => {
     if (name === 'Opening') return '#22c55e'; // Green (Start)
     if (name === 'Outbound') return '#f43f5e'; // Red (Negative)
     if (name === 'Damage') return '#a855f7'; // Purple/Red (Loss) - Let's use Red or distinct
+    if (name === 'Adjustment') return '#f59e0b'; // Amber: ปรับยอดจากผลนับ (ADJ)
     if (value < 0) return '#f43f5e'; // Fallback
     return '#10b981'; // Emerald (Positive/Inbound)
   };
@@ -46,7 +47,11 @@ const WaterfallChart = ({ data }: { data: any[] }) => {
             boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
           }}
           itemStyle={{ color: '#1e293b' }}
-          formatter={(value: any) => [Math.abs(value), 'Quantity']}
+          formatter={(value: any, _name: any, item: any) => {
+            const signed = item?.payload?.signedValue;
+            // แท่ง Adjustment แสดงเครื่องหมายจริง (+/−) เพราะความสูงแท่งเป็นค่าสัมบูรณ์
+            return [typeof signed === 'number' ? (signed > 0 ? `+${signed}` : signed) : Math.abs(value), 'Quantity'];
+          }}
         />
         <Bar dataKey="value" stackId="a" fill="transparent" />
         <Bar dataKey="barValue" stackId="a" radius={[4, 4, 0, 0]}>

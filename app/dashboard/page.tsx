@@ -573,8 +573,25 @@ export default function Dashboard() {
              transition={{ duration: 0.5 }}
              className="h-full flex flex-col gap-8 overflow-auto pr-2 pb-8"
            >
-               <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-                  <AdminMetric label={t('metric_accuracy')} value={`${(data?.executive?.accuracy || 0).toFixed(2)}%`} target="100%" color="text-indigo-500" />
+               <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-6">
+                  {/* IRA: ครั้งที่นับแล้วตรงเป๊ะ ÷ ครั้งที่นับทั้งหมด (CycleCount_Log ในช่วงวันที่เลือก) */}
+                  <AdminMetric
+                    label={t('metric_accuracy')}
+                    value={data?.executive?.accuracy == null ? '—' : `${Number(data.executive.accuracy).toFixed(1)}%`}
+                    target="100%"
+                    note={data?.executive?.accuracySample?.total
+                      ? `ตรง ${data.executive.accuracySample.matched}/${data.executive.accuracySample.total} ครั้งที่นับ`
+                      : 'ยังไม่มีการนับในช่วงนี้'}
+                    color="text-indigo-500"
+                  />
+                  {/* Shrinkage: มูลค่า ADJ ที่อนุมัติในช่วงนี้ (ติดลบ = ของหาย) */}
+                  <AdminMetric
+                    label={t('metric_shrinkage')}
+                    value={`฿${Math.round(data?.executive?.shrinkage?.value || 0).toLocaleString()}`}
+                    target="฿0"
+                    note={`ปรับยอด ${data?.executive?.shrinkage?.count || 0} รายการ • สุทธิ ${(data?.executive?.shrinkage?.netQty || 0) > 0 ? '+' : ''}${data?.executive?.shrinkage?.netQty || 0} ชิ้น`}
+                    color="text-slate-500"
+                  />
                   <AdminMetric label={t('metric_damage')} value={`${(data?.executive?.damageRate || 0).toFixed(2)}%`} target="0.00%" color="text-rose-500" />
                   <AdminMetric label={t('metric_space')} value={`${(data?.executive?.spaceEfficiency || 0).toFixed(1)}%`} target="100%" color="text-amber-500" />
                   <AdminMetric label={t('metric_fulfillment')} value={`${(data?.executive?.otif || 98.5).toFixed(1)}%`} target="100%" color="text-emerald-500" />
@@ -848,7 +865,7 @@ function KpiCard({ label, value, icon: Icon, color, bg, border, href, title }: a
     return Content;
 }
  
- function AdminMetric({ label, value, target, color }: any) {
+ function AdminMetric({ label, value, target, color, note }: any) {
     const accent = color.includes('indigo') ? {
       shell: 'border-blue-400/30 bg-gradient-to-br from-blue-700 via-blue-600 to-blue-500 shadow-blue-900/18',
       rail: 'bg-cyan-300',
@@ -879,6 +896,7 @@ function KpiCard({ label, value, icon: Icon, color, bg, border, href, title }: a
             <p className="mb-3 text-[11px] font-black uppercase tracking-[0.18em] text-white/78">{label}</p>
             <p className="mb-1 text-3xl font-black tracking-tight text-white drop-shadow-sm">{value}</p>
             <p className="text-[10px] font-semibold text-white/72">Target: <span className="font-black text-white">{target}</span></p>
+            {note && <p className="mt-0.5 text-[10px] font-semibold text-white/60 truncate">{note}</p>}
          </div>
       </div>
     );

@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 import { getSheetData, batchGetSheetData, SPREADSHEET_ID, PRODUCT_SPREADSHEET_ID, DOC_SPREADSHEET_ID, getPOLogs, getGoogleSheets } from '@/lib/googleSheets';
 import { calculateFIFOLayers } from '@/lib/fifo';
 import { isReturnOutOrder } from '@/lib/transactionUtils';
+import { getAdjustments, ADJ_STATUS } from '@/lib/stockAdjustments';
+
+// สูตรยอดคงเหลือในชีตหัก Damage เฉพาะสถานะนี้ — dashboard ต้องใช้เกณฑ์เดียวกัน
+const DAMAGE_APPROVED = 'อนุมัติแล้ว';
 
 // Cache configuration
 export const dynamic = 'force-dynamic';
@@ -68,6 +72,8 @@ export async function GET(req: Request) {
         [invRaw, receiveRawFullData, issueRawFullData, productMasterRaw],
         primaryDamageRaw,
         poLogsFull,
+        cycleCountRaw,
+        adjustmentsAll,
     ] = await Promise.all([
         batchGetSheetData(invSSID, [
             "'📊 รายงานสินค้าคงเหลือ'!A:Z",
@@ -75,13 +81,16 @@ export async function GET(req: Request) {
             "'💰 Transaction จ่าย'!A:M",
             "'ชื่อสินค้า'!A:E",
         ]),
-        getSheetData(invSSID, "'Damage'!A:F").catch(() => []),
+        getSheetData(invSSID, "'Damage'!A:H").catch(() => []),
         getPOLogs(docSSID),
+        // CycleCount_Log อยู่ในสเปรดชีตหลักเสมอ (แยกสาขาด้วยแท็ก [Branch: x] ในหมายเหตุ)
+        getSheetData(SPREADSHEET_ID, "'CycleCount_Log'!A:J").catch(() => [] as any[][]),
+        getAdjustments(invSSID).catch(() => []),
     ]);
 
     let damageRawFull = primaryDamageRaw;
     if (!damageRawFull || damageRawFull.length === 0) {
-        damageRawFull = await getSheetData(invSSID, "'เสียหาย'!A:F").catch(() => []);
+        damageRawFull = await getSheetData(invSSID, "'เสียหาย'!A:H").catch(() => []);
     }
 
     console.timeEnd('[Dashboard] Total Fetch Time');
@@ -101,7 +110,9 @@ export async function GET(req: Request) {
     const issueRaw = [issueRawHeader, ...issueRawRows];
 
     const damageRawHeader = damageRawFull?.[0] || [];
-    const damageRawRows = damageRawFull?.slice(1).filter(r => filterByDate(r, 0)) || [];
+    const damageRawRows = damageRawFull?.slice(1)
+        .filter(r => String(r?.[7] ?? '').trim() === DAMAGE_APPROVED)
+        .filter(r => filterByDate(r, 0)) || [];
     const damageRaw = [damageRawHeader, ...damageRawRows];
 
     const poLogs = poLogsFull.filter(filterPOByDate);
@@ -420,9 +431,36 @@ export async function GET(req: Request) {
       .slice(0, 5);
 
     // 8. Waterfall Data (Inventory Flow)
-    const totalDamage = damageRaw?.slice(1).reduce((sum: number, row: any[]) => sum + parseFloat(row[2] || "0"), 0) || 0;
+    const totalDamage = damageRaw?.slice(1).reduce((sum: number, row: any[]) => sum + parseNum(row[2]), 0) || 0;
+
+    // 8.1 Stock Adjustments (ADJ) ที่อนุมัติแล้วในช่วงเวลา — นับตามวันที่อนุมัติ เพราะยอดเปลี่ยนตอนนั้น
+    const priceByName = new Map(inventory.map(i => [normalizeName(i.name), i.price] as [string, number]));
+    const adjPeriod = adjustmentsAll.filter(a =>
+        a.status === ADJ_STATUS.APPROVED && filterByDate([a.approved_at || a.date], 0));
+    const adjNetQty = adjPeriod.reduce((sum, a) => sum + a.qty, 0);
+    const shrinkageValue = adjPeriod.reduce((sum, a) => sum + a.qty * (priceByName.get(normalizeName(a.product_name)) || 0), 0);
+    const shrinkageLossQty = adjPeriod.filter(a => a.qty < 0).reduce((sum, a) => sum - a.qty, 0);
+
+    // 8.2 Inventory Record Accuracy (IRA) = ครั้งที่นับแล้วตรงเป๊ะ ÷ ครั้งที่นับทั้งหมด
+    // ใช้ทั้งผลนับรอบใหญ่และ pick check ("ของไม่ตรง?") — เกณฑ์ "ตรง" = ผลต่าง 0 ชิ้น
+    // แถวที่ไม่มีแท็กสาขา = นับในคลังหลัก (ก่อนมีแท็ก) → นับรวมเมื่อสาขานี้ใช้สเปรดชีตเดียวกับคลังหลัก (HQ / FMC)
+    const branchKey = String(branchId || '').toLowerCase();
+    const branchTag = branchId && branchKey !== 'hq' ? `[Branch: ${branchId}]` : '';
+    const sharesMainSheet = invSSID === (await resolveSpreadsheetId(null, 'inventory'));
+    const countRows = (cycleCountRaw || []).slice(1).filter((r: any[]) => {
+        if (!r || !r[0]) return false;
+        const notes = String(r[5] ?? '');
+        const tagged = notes.includes('[Branch:');
+        const inScope = tagged ? (!!branchTag && notes.includes(branchTag)) : sharesMainSheet;
+        return inScope && filterByDate(r, 3);
+    });
+    const countTotal = countRows.length;
+    const countMatched = countRows.filter((r: any[]) => parseNum(r[8]) === 0).length;
+    const iraRate: number | null = countTotal > 0 ? (countMatched / countTotal) * 100 : null;
+
     const closingStock = totalStock;
-    const openingStock = closingStock - inboundPeriod + outboundPeriod + totalDamage;
+    // closing = opening + in − out − damage + adj  →  opening = closing − in + out + damage − adj
+    const openingStock = closingStock - inboundPeriod + outboundPeriod + totalDamage - adjNetQty;
 
     // Waterfall Logic: Spacer + Bar = Top Level
     const valOpen = openingStock;
@@ -440,12 +478,15 @@ export async function GET(req: Request) {
     const outBase = (valOpen + valIn) - valOut; 
     // Step 4 Base
     const damBase = outBase - valDam;
+    // Step 5: Adjustment — ติดลบ: ฐานอยู่ล่าง (หลังหัก) / บวก: ฐานคือยอดหลัง damage
+    const adjBase = adjNetQty < 0 ? damBase + adjNetQty : damBase;
 
     const waterfallData = [
       { name: 'Opening', value: 0, barValue: valOpen },
       { name: 'Inbound', value: valOpen, barValue: valIn },
       { name: 'Outbound', value: outBase, barValue: valOut }, 
       { name: 'Damage', value: damBase, barValue: valDam }, 
+      { name: 'Adjustment', value: adjBase, barValue: Math.abs(adjNetQty), signedValue: adjNetQty },
       { name: 'Closing', value: 0, barValue: valClose }
     ];
 
@@ -473,12 +514,10 @@ export async function GET(req: Request) {
     const warehouseCapacity = 200; // Configurable constant
     const spaceEfficiency = Math.min(100, (uniqueLocations / warehouseCapacity) * 100);
 
-    // 9.4 Accuracy (Already Real)
-    const accuracyRate = outboundPeriod > 0 ? (100 - ((totalDamage / outboundPeriod) * 100)) : 100;
-
     // 10. Radar Data (Updated with Real Metrics)
+    // Accuracy = IRA จากผลนับจริง (เดิมใช้ damage/outbound ซึ่งซ้ำกับ Quality และไม่ได้วัดความถูกต้องของสต็อก)
     const radarData = [
-      { metric: 'Accuracy', actual: Math.min(100, Math.max(0, accuracyRate)), target: 99 },
+      { metric: 'Accuracy', actual: iraRate ?? 0, target: 99 },
       { metric: 'Turnover', actual: Math.min(100, (outboundPeriod / totalStock) * 100 || 0), target: 80 }, 
       { metric: 'Space', actual: spaceEfficiency, target: 85 }, 
       { metric: 'Fulfillment', actual: otifRate, target: 98 }, 
@@ -754,7 +793,9 @@ export async function GET(req: Request) {
       executive: {
          waterfallData,
          radarData, 
-         accuracy: accuracyRate,
+         accuracy: iraRate,               // null = ไม่มีการนับในช่วงนี้
+         accuracySample: { matched: countMatched, total: countTotal },
+         shrinkage: { value: shrinkageValue, netQty: adjNetQty, lossQty: shrinkageLossQty, count: adjPeriod.length },
          damageRate: (totalDamage / outboundPeriod) * 100 || 0,
          spaceEfficiency: spaceEfficiency,
          otif: otifRate,
