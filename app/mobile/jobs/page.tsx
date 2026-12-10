@@ -14,6 +14,7 @@ import MobileNav from '@/components/MobileNav';
 import { useNotification } from "@/components/providers/GlobalNotificationProvider";
 import { appAlert, appConfirm } from '@/components/ui/MobileDialog';
 import { enqueue, flushQueue, queueLength } from '@/lib/offlineQueue';
+import ShelfCheckDialog, { type ShelfCheckTarget } from '@/components/ShelfCheckDialog';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 
 interface ProductLoc {
@@ -318,6 +319,9 @@ export default function MobileJobsPage() {
       }
   };
 
+  // ปุ่ม "ของไม่ตรง": นับของบนชั้นแบบ blind → ส่งคำขอปรับยอดให้แอดมินอนุมัติ
+  const [shelfCheck, setShelfCheck] = useState<ShelfCheckTarget | null>(null);
+
   const handleMarkReady = () => {
       if (!activeJob) return;
       markPrepared([activeJob], activeJob.docNum,
@@ -612,6 +616,16 @@ Order ${orderTextOf(activeJob)}`);
                                                 <MapPin className="w-3 h-3" />
                                                 {details?.location || '-'}
                                             </div>
+                                            {/* เฉพาะงานที่ยังไม่จัดเสร็จ: ของงานนี้ยังนับรวมอยู่บนชั้น */}
+                                            {!readySent && !isPrepared(activeJob) && (item.itemCode || item.description) && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShelfCheck({ sku: item.itemCode || item.description, docNum: activeJob.docNum, orderQty: item.qty })}
+                                                    className="mt-1.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg active:scale-95"
+                                                >
+                                                    ของไม่ตรง?
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 );
@@ -844,8 +858,13 @@ Order ${orderTextOf(activeJob)}`);
             </motion.div>
         )}
 
+        <ShelfCheckDialog
+            target={shelfCheck}
+            onClose={() => setShelfCheck(null)}
+        />
+
         {/* Shared Signature Modal */}
-        <SignatureModal 
+        <SignatureModal
             isOpen={showSigModal}
             onClose={() => setShowSigModal(false)}
             onSave={handleConfirmSignature}

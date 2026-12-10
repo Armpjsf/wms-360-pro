@@ -2,7 +2,8 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
-import { getCycleCountLogs, addCycleCountEntry, addCycleCountEntries, type CycleCountRecord } from '@/lib/googleSheets';
+import { getCycleCountLogs, addCycleCountEntry, addCycleCountEntries, resolveSpreadsheetId, type CycleCountRecord } from '@/lib/googleSheets';
+import { addAdjustments } from '@/lib/stockAdjustments';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +32,40 @@ const toNumber = (v: unknown) => {
   const n = parseFloat(String(v ?? '').replace(/,/g, ''));
   return Number.isFinite(n) ? n : NaN;
 };
+
+// ผลต่างทุกรายการ → สร้างคำขอปรับยอด (ADJ) สถานะ "รอดำเนินการ" ในชีตของสาขานั้น
+// ยอดคงเหลือยังไม่เปลี่ยนจนกว่าจะมีคนอนุมัติ (ควรนับซ้ำ/หาสาเหตุก่อนอนุมัติ)
+// ผลนับบันทึกไปแล้ว จึงไม่ rollback ถ้าสร้าง ADJ พัง — แจ้ง error กลับให้สร้าง ADJ เองภายหลัง
+async function createAdjustmentRequests(
+  diffRecords: CycleCountRecord[],
+  branchId: string,
+  requestedBy: string,
+  note: string,
+): Promise<{ created: number; error?: string }> {
+  if (diffRecords.length === 0) return { created: 0 };
+  try {
+    const ssid = await resolveSpreadsheetId(branchId || 'hq', 'inventory');
+    const created = await addAdjustments(
+      ssid,
+      diffRecords.map(r => ({
+        product_name: r.product_name,
+        qty: r.variance,
+        location: r.location === '-' ? '' : r.location,
+        reason: r.variance < 0 ? 'COUNT_LOSS' : 'COUNT_GAIN',
+        source: 'CYCLE_COUNT' as const,
+        requested_by: requestedBy,
+        system_qty: r.system_qty,
+        actual_qty: r.actual_qty,
+        notes: note,
+        date: r.count_date,
+      })),
+    );
+    return { created: created.length };
+  } catch (e) {
+    console.error('[cycle-count] create adjustments failed:', e);
+    return { created: 0, error: 'บันทึกผลนับแล้ว แต่สร้างคำขอปรับยอดไม่สำเร็จ' };
+  }
+}
 
 // Batch mode (หน้า /ops/cycle-count): { date, note, branchId, items: [{ sku, location, systemQty, actualQty }] }
 async function handleBatch(body: any) {
@@ -77,11 +112,21 @@ async function handleBatch(body: any) {
   }
 
   await addCycleCountEntries(records);
-  const discrepancies = records.filter(r => r.variance !== 0).length;
+  const diffRecords = records.filter(r => r.variance !== 0);
+
+  const { created: adjustmentsCreated, error: adjustmentError } = await createAdjustmentRequests(
+    diffRecords,
+    branchId,
+    inspector,
+    String(body.note || '').trim(),
+  );
+
   return NextResponse.json({
     message: 'Count recorded successfully',
     saved: records.length,
-    discrepancies,
+    discrepancies: diffRecords.length,
+    adjustmentsCreated,
+    adjustmentError,
   });
 }
 
@@ -123,8 +168,8 @@ export async function POST(req: Request) {
     const newRecord: CycleCountRecord = {
         product_name,
         location: location || '-',
-        due_date: new Date().toISOString().split('T')[0],
-        count_date: new Date().toISOString().split('T')[0],
+        due_date: bangkokToday(),
+        count_date: bangkokToday(),
         inspector: inspector || 'System',
         notes: fullNotes,
         system_qty: sysQty,
@@ -136,10 +181,15 @@ export async function POST(req: Request) {
     const success = await addCycleCountEntry(newRecord);
 
     if (success) {
+        const adj = Number.isFinite(variance) && variance !== 0
+          ? await createAdjustmentRequests([newRecord], String(body.branchId || ''), newRecord.inspector, fullNotes)
+          : { created: 0 };
         return NextResponse.json({ 
           message: 'Count recorded successfully', 
           variance,
-          has_variance: variance !== 0 
+          has_variance: variance !== 0,
+          adjustmentsCreated: adj.created,
+          adjustmentError: adj.error,
         });
     } else {
         return NextResponse.json({ error: 'Failed to record count' }, { status: 500 });
@@ -152,6 +202,12 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE() {
+  // ล้าง log = ลบหลักฐานที่ ADJ อ้างอิง → จำกัดเฉพาะ Super Admin
+  // @ts-ignore
+  const session = await getServerSession(authOptions);
+  if (String((session?.user as any)?.role || '').toLowerCase() !== 'super admin') {
+    return NextResponse.json({ error: 'เฉพาะ Super Admin เท่านั้น' }, { status: 403 });
+  }
   try {
     const { clearSheetRange, PRODUCT_SPREADSHEET_ID } = await import('@/lib/googleSheets');
     

@@ -320,8 +320,8 @@ function StockCardContent() {
                                     className="relative"
                                  >
                                      {/* Dot */}
-                                     {m.type === 'DAMAGE' ? (
-                                         <div className="absolute -left-[41px] top-1 w-5 h-5 rounded-full border-4 border-white shadow-sm bg-amber-500" />
+                                     {m.type === 'DAMAGE' || m.type === 'ADJ' ? (
+                                         <div className={cn("absolute -left-[41px] top-1 w-5 h-5 rounded-full border-4 border-white shadow-sm", m.type === 'ADJ' ? "bg-violet-500" : "bg-amber-500")} />
                                      ) : (
                                         <div className={cn(
                                             "absolute -left-[41px] top-1 w-5 h-5 rounded-full border-4 border-white shadow-sm",
@@ -336,9 +336,10 @@ function StockCardContent() {
                                                  <span className={cn(
                                                      "px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider",
                                                      m.type === 'IN' ? "bg-emerald-100 text-emerald-700" : 
-                                                     m.type === 'DAMAGE' ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700"
+                                                     m.type === 'DAMAGE' ? "bg-amber-100 text-amber-700" :
+                                                     m.type === 'ADJ' ? "bg-violet-100 text-violet-700" : "bg-rose-100 text-rose-700"
                                                  )}>
-                                                     {m.type === 'IN' ? 'INBOUND' : m.type === 'DAMAGE' ? 'DAMAGE' : 'OUTBOUND'}
+                                                     {m.type === 'IN' ? 'INBOUND' : m.type === 'DAMAGE' ? 'DAMAGE' : m.type === 'ADJ' ? 'ADJUSTMENT' : 'OUTBOUND'}
                                                  </span>
                                                  <span className="text-sm font-medium text-slate-400 font-mono">
                                                      {new Date(m.date).toLocaleDateString()}
@@ -356,9 +357,10 @@ function StockCardContent() {
                                                   <p className={cn(
                                                       "text-2xl font-black tabular-nums",
                                                       m.type === 'IN' ? "text-emerald-600" : 
-                                                      m.type === 'DAMAGE' ? "text-amber-600" : "text-rose-600"
+                                                      m.type === 'DAMAGE' ? "text-amber-600" :
+                                                      m.type === 'ADJ' ? "text-violet-600" : "text-rose-600"
                                                   )}>
-                                                      {m.type === 'IN' ? '+' : '-'}{m.type === 'IN' ? m.in.toLocaleString() : m.out.toLocaleString()}
+                                                      {(m.type === 'IN' || (m.type === 'ADJ' && m.in > 0)) ? '+' : '-'}{(m.type === 'IN' || (m.type === 'ADJ' && m.in > 0)) ? m.in.toLocaleString() : m.out.toLocaleString()}
                                                   </p>
                                               </div>
                                               <ArrowRight className="text-slate-300 w-5 h-5 hidden md:block" />

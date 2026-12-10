@@ -2001,9 +2001,11 @@ export async function getStockMovement(sku: string) {
     }
   });
 
-  // Process Damage
+  // Process Damage — นับเฉพาะ "อนุมัติแล้ว" ให้ตรงกับสูตรยอดคงเหลือในชีต
+  // (เดิมนับทุกสถานะ ทำให้รายการรออนุมัติ/ปฏิเสธไปลดยอดใน stock card)
   damage.forEach((d) => {
     if (
+      String(d.status || "").trim() === "อนุมัติแล้ว" &&
       d.product_name &&
       d.product_name.toString().trim().toLowerCase() === normalizedSku
     ) {
@@ -2017,6 +2019,29 @@ export async function getStockMovement(sku: string) {
       });
     }
   });
+
+  // Process Stock Adjustments (เฉพาะที่อนุมัติแล้ว — ตรงกับที่สูตรยอดคงเหลือนับ)
+  try {
+    const { getAdjustments, ADJ_STATUS } = await import("./stockAdjustments");
+    const adjustments = await getAdjustments(SPREADSHEET_ID);
+    adjustments.forEach((a) => {
+      if (
+        a.status === ADJ_STATUS.APPROVED &&
+        a.product_name.trim().toLowerCase() === normalizedSku
+      ) {
+        productMovs.push({
+          date: a.date,
+          docRef: `ADJ ${a.id} (${a.reason})`,
+          type: "ADJ",
+          in: a.qty > 0 ? a.qty : 0,
+          out: a.qty < 0 ? -a.qty : 0,
+          balance: 0,
+        });
+      }
+    });
+  } catch (e) {
+    console.warn("[getStockMovement] adjustments unavailable:", e);
+  }
 
   console.log(
     `[getStockMovement] Found ${productMovs.length} movements for ${sku}`,
@@ -2035,6 +2060,8 @@ export async function getStockMovement(sku: string) {
       runningBalance += m.in;
     } else if (m.type === "OUT" || m.type === "DAMAGE") {
       runningBalance -= m.out;
+    } else if (m.type === "ADJ") {
+      runningBalance += m.in - m.out;
     }
     return { ...m, balance: runningBalance };
   });

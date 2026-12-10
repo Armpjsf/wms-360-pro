@@ -25,6 +25,7 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { toast } from 'react-hot-toast';
 import { triggerHaptic } from '@/lib/voiceAssistant';
 import CycleCountPrintSheet, { type CycleCountPrintMode } from '@/components/cycle-count/CycleCountPrintSheet';
+import AdjustmentApprovalPanel from '@/components/cycle-count/AdjustmentApprovalPanel';
 
 // สินค้าที่เลิกใช้แล้วไม่ต้องนับ — ใช้เกณฑ์เดียวกับหน้า Inventory / Dashboard
 const INACTIVE_STATUSES = ['inactive', 'discontinued', 'ยกเลิก', 'เลิกผลิต'];
@@ -61,6 +62,13 @@ export default function CycleCountPage() {
   // Print: เลือกชนิดเอกสาร แล้วสั่ง window.print() หลัง render เอกสารเสร็จ
   const [printMode, setPrintMode] = useState<CycleCountPrintMode>('sheet');
   const [printRequest, setPrintRequest] = useState(0);
+
+  // Adjustment panel: สาขาปัจจุบัน + สั่งโหลดใหม่หลังบันทึกผลนับ
+  const [branchId, setBranchId] = useState('hq');
+  const [adjRefresh, setAdjRefresh] = useState(0);
+  useEffect(() => {
+    setBranchId(new URLSearchParams(window.location.search).get('branchId') || 'hq');
+  }, []);
   useEffect(() => {
     if (!printRequest) return;
     const id = window.setTimeout(() => window.print(), 50);
@@ -186,12 +194,22 @@ export default function CycleCountPage() {
       const saved = result.saved ?? countedItems.length;
       const diff = result.discrepancies ?? 0;
       toast.success(`บันทึก Cycle Count ${saved} รายการเรียบร้อย${!isBlindCount && diff > 0 ? ` (มีผลต่าง ${diff} รายการ)` : ''}`);
+      if (result.adjustmentsCreated > 0) {
+        toast(`สร้างคำขอปรับยอด ${result.adjustmentsCreated} รายการ รออนุมัติ`, { icon: '⚖️' });
+      }
+      if (result.adjustmentError) toast.error(result.adjustmentError);
+      setAdjRefresh(n => n + 1);
     } catch (e: any) {
       toast.error('Error: ' + e.message);
     } finally {
       setSaving(false);
     }
   };
+
+  const priceBySku = useMemo(
+    () => Object.fromEntries(products.map((p: any) => [p.name, Number(p.price) || 0])) as Record<string, number>,
+    [products],
+  );
 
   // Filter display
   const displayItems = useMemo(() => {
@@ -507,6 +525,15 @@ export default function CycleCountPage() {
             ))}
           </div>
         </motion.div>
+
+        {/* ซ่อนในโหมด Blind เพราะตารางนี้โชว์ยอดระบบและผลต่าง */}
+        {!isBlindCount && (
+          <AdjustmentApprovalPanel
+            branchId={branchId}
+            refreshKey={adjRefresh}
+            priceBySku={priceBySku}
+          />
+        )}
       </div>
 
       <CycleCountPrintSheet
