@@ -172,10 +172,11 @@ export async function PUT(req: Request) {
   }
   const id = String(body.id || '').trim();
   if (!id) return NextResponse.json({ error: 'ต้องระบุ id' }, { status: 400 });
-  const patch: { reason?: string; ref_doc?: string } = {};
+  const patch: { reason?: string; ref_doc?: string; reason_detail?: string } = {};
   if (body.reason !== undefined) patch.reason = String(body.reason);
   if (body.ref_doc !== undefined) patch.ref_doc = String(body.ref_doc).slice(0, 100);
-  if (patch.reason === undefined && patch.ref_doc === undefined) {
+  if (body.reason_detail !== undefined) patch.reason_detail = String(body.reason_detail).slice(0, 300);
+  if (patch.reason === undefined && patch.ref_doc === undefined && patch.reason_detail === undefined) {
     return NextResponse.json({ error: 'ไม่มีข้อมูลที่จะแก้' }, { status: 400 });
   }
 

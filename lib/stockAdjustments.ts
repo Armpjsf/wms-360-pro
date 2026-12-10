@@ -54,6 +54,7 @@ export const ADJUSTMENT_HEADERS = [
   'Actual_Qty', // M
   'Notes', // N
   'Ref_Doc', // O  เลขออเดอร์/เอกสารอ้างอิง
+  'Reason_Detail', // P  คำอธิบายเหตุผล (บังคับเมื่อเหตุผล = OTHER)
 ];
 
 export const ADJ_SOURCES = ['CYCLE_COUNT', 'MANUAL', 'PICK_CHECK'] as const;
@@ -79,6 +80,7 @@ export interface StockAdjustment {
   actual_qty: number | null;
   notes: string;
   ref_doc: string;
+  reason_detail: string;
 }
 
 export interface NewStockAdjustment {
@@ -89,6 +91,7 @@ export interface NewStockAdjustment {
   source: AdjustmentSource;
   requested_by: string;
   ref_doc?: string;
+  reason_detail?: string;
   system_qty?: number | null;
   actual_qty?: number | null;
   notes?: string;
@@ -128,15 +131,17 @@ export async function ensureAdjustmentSheet(spreadsheetId: string) {
   await ensureSheetExists(spreadsheetId, ADJUSTMENT_SHEET, ADJUSTMENT_HEADERS);
 }
 
-// ชีตที่สร้างก่อนมีคอลัมน์ O — ใส่หัว Ref_Doc ให้ครั้งเดียว (สูตรยอดคงเหลืออ่านแค่ C/D/H จึงไม่กระทบยอด)
-async function ensureRefDocHeader(spreadsheetId: string) {
+// ชีตที่สร้างก่อนมีคอลัมน์ O/P — ใส่หัวให้ครั้งเดียว (สูตรยอดคงเหลืออ่านแค่ C/D/H จึงไม่กระทบยอด)
+async function ensureExtraHeaders(spreadsheetId: string) {
   try {
-    const head = await getSheetData(spreadsheetId, `'${ADJUSTMENT_SHEET}'!O1`);
-    if (!head?.[0]?.[0]) {
-      await batchUpdateSheetData(spreadsheetId, [{ range: `'${ADJUSTMENT_SHEET}'!O1`, values: [['Ref_Doc']] }]);
+    const head = await getSheetData(spreadsheetId, `'${ADJUSTMENT_SHEET}'!O1:P1`);
+    if (!head?.[0]?.[0] || !head?.[0]?.[1]) {
+      await batchUpdateSheetData(spreadsheetId, [
+        { range: `'${ADJUSTMENT_SHEET}'!O1:P1`, values: [['Ref_Doc', 'Reason_Detail']] },
+      ]);
     }
   } catch (e) {
-    console.warn('[Adjustment] could not label Ref_Doc header', e);
+    console.warn('[Adjustment] could not label O/P headers', e);
   }
 }
 
@@ -158,6 +163,7 @@ function rowToAdjustment(r: any[], rowNumber: number): StockAdjustment {
     actual_qty: num(r[12]),
     notes: String(r[13] ?? ''),
     ref_doc: String(r[14] ?? ''),
+    reason_detail: String(r[15] ?? ''),
   };
 }
 
@@ -165,7 +171,7 @@ function rowToAdjustment(r: any[], rowNumber: number): StockAdjustment {
 export async function getAdjustments(spreadsheetId: string): Promise<StockAdjustment[]> {
   let data: any[][] | null | undefined;
   try {
-    data = await getSheetData(spreadsheetId, `'${ADJUSTMENT_SHEET}'!A1:O`);
+    data = await getSheetData(spreadsheetId, `'${ADJUSTMENT_SHEET}'!A1:P`);
   } catch {
     return [];
   }
@@ -183,7 +189,7 @@ export async function addAdjustments(
   const rows = items.filter((it) => it.product_name && Number.isFinite(it.qty) && it.qty !== 0);
   if (rows.length === 0) return [];
   await ensureAdjustmentSheet(spreadsheetId);
-  await ensureRefDocHeader(spreadsheetId);
+  await ensureExtraHeaders(spreadsheetId);
 
   const created: StockAdjustment[] = rows.map((it, i) => {
     const date = it.date || bangkokToday();
@@ -204,12 +210,13 @@ export async function addAdjustments(
       actual_qty: it.actual_qty ?? null,
       notes: it.notes || '',
       ref_doc: (it.ref_doc || '').trim(),
+      reason_detail: (it.reason_detail || '').trim(),
     };
   });
 
   await appendSheetData(
     spreadsheetId,
-    `'${ADJUSTMENT_SHEET}'!A:O`,
+    `'${ADJUSTMENT_SHEET}'!A:P`,
     created.map((a) => [
       a.id,
       a.date,
@@ -227,6 +234,7 @@ export async function addAdjustments(
       a.actual_qty ?? '',
       a.notes,
       a.ref_doc ? `'${a.ref_doc}` : '',
+      a.reason_detail ? `'${a.reason_detail}` : '',
     ]),
     'INSERT_ROWS',
   );
@@ -277,6 +285,10 @@ export async function decideAdjustments(
       results.push({ id, ok: false, error: 'ผู้ขอปรับยอดอนุมัติรายการของตัวเองไม่ได้' });
       continue;
     }
+    if (decision === ADJ_STATUS.APPROVED && adj.reason === 'OTHER' && !adj.reason_detail.trim()) {
+      results.push({ id, ok: false, error: 'เหตุผล "อื่นๆ" ต้องพิมพ์คำอธิบายก่อนอนุมัติ' });
+      continue;
+    }
     if (decision === ADJ_STATUS.APPROVED && REASONS_REQUIRING_REF.includes(adj.reason) && !adj.ref_doc) {
       results.push({ id, ok: false, error: `เหตุผล ${adj.reason} ต้องระบุเลขออเดอร์อ้างอิงก่อนอนุมัติ` });
       continue;
@@ -301,7 +313,7 @@ export async function decideAdjustments(
 export async function updateAdjustmentDetails(
   spreadsheetId: string,
   id: string,
-  patch: { reason?: string; ref_doc?: string },
+  patch: { reason?: string; ref_doc?: string; reason_detail?: string },
 ): Promise<StockAdjustment> {
   const adj = (await getAdjustments(spreadsheetId)).find((a) => a.id === id);
   if (!adj) throw new Error('ไม่พบรายการ');
@@ -318,8 +330,16 @@ export async function updateAdjustmentDetails(
     next.ref_doc = patch.ref_doc.trim();
     updates.push({ range: `'${ADJUSTMENT_SHEET}'!O${adj.rowNumber}`, values: [[next.ref_doc ? `'${next.ref_doc}` : '']] });
   }
+  if (patch.reason_detail !== undefined) {
+    next.reason_detail = patch.reason_detail.trim();
+    // ' นำหน้ากัน Sheets ตีความข้อความที่ขึ้นต้นด้วย = + - เป็นสูตร
+    updates.push({
+      range: `'${ADJUSTMENT_SHEET}'!P${adj.rowNumber}`,
+      values: [[next.reason_detail ? `'${next.reason_detail}` : '']],
+    });
+  }
   if (updates.length) {
-    await ensureRefDocHeader(spreadsheetId);
+    await ensureExtraHeaders(spreadsheetId);
     await batchUpdateSheetData(spreadsheetId, updates);
   }
   return next;

@@ -21,6 +21,7 @@ interface Adjustment {
   actual_qty: number | null;
   notes: string;
   ref_doc: string;
+  reason_detail: string;
 }
 
 const PENDING = 'รอดำเนินการ';
@@ -95,9 +96,13 @@ export default function AdjustmentApprovalPanel({
   }, [items, selected, priceBySku]);
 
   // แก้เหตุผล/เลขอ้างอิงก่อนอนุมัติ (บันทึกทันทีที่เปลี่ยน/ออกจากช่อง)
-  const saveDetails = async (a: Adjustment, patch: { reason?: string; ref_doc?: string }) => {
-    if (patch.reason === a.reason && patch.ref_doc === undefined) return;
+  const saveDetails = async (
+    a: Adjustment,
+    patch: { reason?: string; ref_doc?: string; reason_detail?: string },
+  ) => {
+    if (patch.reason !== undefined && patch.reason === a.reason) return;
     if (patch.ref_doc !== undefined && patch.ref_doc.trim() === a.ref_doc) return;
+    if (patch.reason_detail !== undefined && patch.reason_detail.trim() === (a.reason_detail || '')) return;
     try {
       const res = await fetch(getApiUrl('/api/stock-adjustments'), {
         method: 'PUT',
@@ -276,6 +281,25 @@ export default function AdjustmentApprovalPanel({
                     ) : (
                       REASON_LABEL[a.reason] || a.reason
                     )}
+                    {a.reason === 'OTHER' &&
+                      (canApprove ? (
+                        <input
+                          key={`${a.id}-detail-${a.reason_detail}`}
+                          aria-label={`คำอธิบายเหตุผล ${a.product_name}`}
+                          defaultValue={a.reason_detail}
+                          onBlur={(e) => saveDetails(a, { reason_detail: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                          }}
+                          maxLength={300}
+                          placeholder="พิมพ์เหตุผล (ต้องใส่)"
+                          className={`mt-1 block w-48 border rounded-lg px-1.5 py-1 text-xs ${
+                            a.reason_detail ? 'border-slate-200' : 'border-rose-300 bg-rose-50'
+                          }`}
+                        />
+                      ) : (
+                        a.reason_detail && <p className="mt-0.5 text-[11px] text-slate-500">{a.reason_detail}</p>
+                      ))}
                   </td>
                   <td className="px-3 py-2">
                     {canApprove ? (
