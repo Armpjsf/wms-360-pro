@@ -123,13 +123,15 @@ const MemoizedSignaturePad = memo(({ sigRef, onClear, portrait }: { sigRef: any,
                 ref={sigRef}
                 penColor="black"
                 backgroundColor="white"
-                // Performance & Smoothness Tuning
-                velocityFilterWeight={0} // Raw input for zero lag
-                minWidth={2}
-                maxWidth={3.5}
+                // Smoothness tuning
+                // เดิม velocityFilterWeight=0 + minDistance=0 + throttle=0 ทำให้ความหนาเส้นแกว่งตามความเร็วทุกจุด
+                // และทุกจุดสัมผัสที่ซ้อนกันถูกคำนวณเป็นเส้นโค้งแยก -> เส้นเป็นเหลี่ยม/กระตุก
+                velocityFilterWeight={0.7} // กรองความเร็วให้ความหนาเปลี่ยนนุ่ม
+                minWidth={1.5}
+                maxWidth={3}
                 dotSize={2.5}
-                throttle={0}
-                minDistance={0}
+                throttle={16} // ~1 เฟรมต่อ 1 segment ไม่วาดถี่เกินจอ
+                minDistance={3} // ข้ามจุดที่ใกล้กันเกินไป (ตัด jitter ของนิ้ว)
                 canvasProps={{
                     className: 'w-full h-full cursor-crosshair',
                     style: { touchAction: 'none' }
